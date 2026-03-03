@@ -1,0 +1,8 @@
+[flake8]
+max-line-length = 100
+max-complexity = 12
+extend-ignore =
+    # Whitespace before ':' (conflicts with slice notation style)
+    E203,
+    # Line break before binary operator (Black-compatible)
+    W503,
