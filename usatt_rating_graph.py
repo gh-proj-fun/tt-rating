@@ -205,29 +205,57 @@ def _validate_player_match(search_name, resolved_name):
         )
 
 
-def _navigate_via_profile_link(page, frame):
+def _navigate_via_profile_link(page, frame, player_name=""):
     """
-    Extract the player profile URL from React anchor links in the content frame
-    and navigate directly to the player's tournament tab.
+    Click the player-profile anchor link whose visible text best matches the
+    searched player name. Falls back to the first player-profile link.
     Returns True on success.
     """
     try:
-        anchor_hrefs = frame.evaluate(
-            "() => Array.from(document.querySelectorAll('a')).map(a => a.href)"
-        )
+        # Prefer a link whose visible text contains a word from the player name
+        search_words = [w for w in player_name.lower().split() if len(w) > 2]
+        target_link = None
+        target_seg = ""
+
+        all_profile_links = frame.locator("a[href*='player-profile']")
+        count = all_profile_links.count()
+        if count == 0:
+            return False
+
+        for idx in range(count):
+            link = all_profile_links.nth(idx)
+            text = (link.inner_text() or "").lower()
+            href = link.get_attribute("href") or ""
+            if search_words and any(w in text for w in search_words):
+                seg = href.split('player-profile/')[1].split('/')[0] \
+                    if 'player-profile/' in href else ""
+                target_link = link
+                target_seg = seg
+                break
+
+        if target_link is None:
+            # Fallback: first player-profile link
+            target_link = all_profile_links.first
+            href = target_link.get_attribute("href") or ""
+            target_seg = href.split('player-profile/')[1].split('/')[0] \
+                if 'player-profile/' in href else ""
+
+        print(f"  Clicking player profile link (player id: {target_seg})")
+        target_link.click()
+        try:
+            page.wait_for_url("**/player-profile/**", timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        page.wait_for_load_state("networkidle", timeout=20000)
+        time.sleep(3)
+
+        # Navigate to tournament tab
+        _click_text(page, ["Tournament", "Tournaments"], context="Tournament tab on profile")
+        time.sleep(4)
+        return True
     except Exception as exc:
-        print(f"  WARNING: Could not read anchor links from frame: {exc}")
-        anchor_hrefs = []
-
-    profile_hrefs = [h for h in anchor_hrefs if 'player-profile' in h]
-    if not profile_hrefs:
+        print(f"  WARNING: Could not click player profile link: {exc}")
         return False
-
-    seg = profile_hrefs[0].split('player-profile/')[1].split('/')[0]
-    tournament_url = f"{WORKBENCH_BASE}/player-profile/{seg}/profile-matches?tab=tournament"
-    print(f"  Navigating directly to player tournament URL (player id: {seg})")
-    spa_goto(page, tournament_url, wait_pattern="**/profile-matches*", settle=5)
-    return True
 
 
 def _click_player_card_fallback(page, frame):
@@ -296,11 +324,11 @@ def navigate_to_player_by_name(page, player_name):
     _wait_for_search_results(page, player_name)
     frame = get_content_frame(page)
 
-    if not _navigate_via_profile_link(page, frame):
+    if not _navigate_via_profile_link(page, frame, player_name):
         if not _click_player_card_fallback(page, frame):
             raise RuntimeError("Could not navigate to player profile.")
         time.sleep(4)
-        _click_text(page, ["Tournament", "Tournaments"], context="Tournament tab on profile")
+        _click_text(page, ["Tournament", "Tournaments"], context="Tournament tab (fallback)")
         time.sleep(4)
 
     resolved_name = _resolve_display_name(page, player_name)
